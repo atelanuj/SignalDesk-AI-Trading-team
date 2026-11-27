@@ -1,6 +1,7 @@
 """Manual, long-only simulated trades backed by separate virtual-cash wallets."""
 from decimal import Decimal
 from uuid import UUID
+import time
 
 from fastapi import APIRouter, HTTPException, Query
 from sqlalchemy import select, text
@@ -8,6 +9,7 @@ from sqlalchemy import select, text
 from .db import PaperTrade, PriceCache, Scan, Session, PaperCashMovement, now
 from .schemas import ClosePaperTradeRequest, PaperTradeRequest, ScanRequest, PaperTradeLevelsRequest, PaperTopUpRequest, validate_paper_levels
 from .wallet import locked_wallet, wallet_dict
+from .journal_quotes import latest_quotes, price_chart
 
 router = APIRouter(prefix='/api/journal', tags=['Paper trading'])
 
@@ -61,6 +63,27 @@ def list_trades(market: str = Query('IN', pattern='^(IN|US)$')):
         'realized_pnl': money(sum((Decimal(r['pnl']) for r in closed), Decimal(0))),
         'unrealized_pnl': money(sum((Decimal(r['pnl']) for r in rows if r['status'] == 'OPEN'), Decimal(0))),
     }}
+
+
+@router.get('/quotes')
+def journal_quotes(market: str = Query('IN', pattern='^(IN|US)$')):
+    # Release the database connection before waiting on the market-data provider.
+    with Session() as db:
+        symbols = db.scalars(select(PaperTrade.symbol).where(PaperTrade.market == market).distinct()).all()
+    return {'quotes': latest_quotes(symbols, 'INR' if market == 'IN' else 'USD')}
+
+
+@router.get('/{trade_id}/chart')
+def trade_chart(trade_id: UUID):
+    with Session() as db:
+        trade = db.get(PaperTrade, str(trade_id))
+        if not trade:
+            raise HTTPException(404, 'Paper trade not found.')
+        symbol, currency = trade.symbol, trade.currency
+    try:
+        return price_chart(symbol, currency, int(time.monotonic() // 900))
+    except Exception:
+        raise HTTPException(503, 'Price chart unavailable from the market-data provider. Try again later.')
 
 
 @router.get('/wallet')

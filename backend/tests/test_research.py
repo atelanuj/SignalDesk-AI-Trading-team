@@ -5,7 +5,7 @@ import pytest
 from sqlalchemy import delete, select
 
 from app.db import Conversation, ResearchRun, Scan, Session, init_db
-from app.research import ROLES, RESEARCH_ROLES, focused_evidence, stream_evaluation, computed_summary, analyst_input, source_coverage, source_footer
+from app.research import ROLES, RESEARCH_ROLES, ANALYST_ROLES, focused_evidence, stream_evaluation, computed_summary, analyst_input, source_coverage, source_footer
 from app.agent import compact_scan
 from app.language import BEGINNER_GUIDANCE
 
@@ -47,6 +47,8 @@ def test_large_index_is_bounded_before_tool_routing_without_losing_named_stocks(
 @pytest.mark.parametrize('fail_at', [None, 3])
 def test_roles_are_separate_calls_pass_reports_forward_and_persist(fail_at, company_sources, monkeypatch):
     monkeypatch.setattr('app.research.collect_evidence', lambda symbols, market: company_sources)
+    monkeypatch.setattr('app.research.collect_patterns', lambda symbols, market: {'companies': [{'symbol': 'TCS.NS', 'timeframes': [{'timeframe': '1d', 'status': 'available', 'trend': 'Uptrend', 'as_of': '2026-11-13', 'candlestick_patterns': [], 'chart_patterns': [], 'next_candle': {'outlook': 'Mixed'}}]}], 'omitted_symbols': [], 'note': 'Pattern fixture'})
+    monkeypatch.setattr('app.research.collect_backtests', lambda *args: {'items': [], 'errors': []})
     init_db()
     with Session.begin() as db:
         conversation = Conversation()
@@ -61,7 +63,8 @@ def test_roles_are_separate_calls_pass_reports_forward_and_persist(fail_at, comp
             raise RuntimeError('Provider unavailable')
         if kwargs.get('stream'):
             async def chunks():
-                yield SimpleNamespace(choices=[SimpleNamespace(delta=SimpleNamespace(content='Final technical review: HOLD.'))])
+                for part in ['**HO', 'LD**\n', '\nFinal research review.']:
+                    yield SimpleNamespace(choices=[SimpleNamespace(delta=SimpleNamespace(content=part))])
             return chunks()
         return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=f'Public report {len(calls)}'))])
     client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
@@ -78,17 +81,25 @@ def test_roles_are_separate_calls_pass_reports_forward_and_persist(fail_at, comp
             assert all(BEGINNER_GUIDANCE in call['messages'][0]['content'] for call in calls)
             assert [e[0] for e in events].count('stage') >= len(RESEARCH_ROLES) + 2
             assert any(e[0] == 'delta' for e in events)
-            assert 'Public report 2' in calls[4]['messages'][1]['content']
-            assert 'Public report 5' in calls[5]['messages'][1]['content']
-            assert 'Company report summary.' in calls[4]['messages'][1]['content']
+            text = ''.join(data['text'] for kind, data in events if kind == 'delta')
+            assert text.startswith('**HOLD**\n\n')
+            assert 'Final research review.' in text
+            assert 'Public report 2' in calls[len(ANALYST_ROLES)]['messages'][1]['content']
+            assert f'Public report {len(ANALYST_ROLES)+1}' in calls[len(ANALYST_ROLES)+1]['messages'][1]['content']
+            assert 'Company report summary.' in calls[len(ANALYST_ROLES)]['messages'][1]['content']
             assert 'Company report summary.' in calls[-1]['messages'][1]['content']
             assert 'Evaluate TCS.NS' not in calls[1]['messages'][1]['content']
+            assert 'pattern_evidence' in calls[len(ANALYST_ROLES)-1]['messages'][1]['content']
+            assert 'chart_pattern_analyst' in calls[len(ANALYST_ROLES)]['messages'][1]['content']
+            assert 'Candlesticks, chart patterns' in text
             assert 'ONLY this role report' in calls[1]['messages'][0]['content']
         with Session() as db:
             run = db.scalar(select(ResearchRun).where(ResearchRun.conversation_id == cid))
             assert run.status == ('incomplete' if fail_at else 'completed')
             assert ('portfolio_reviewer' in run.reports) == (fail_at is None)
             if not fail_at:
+                assert run.reports['portfolio_reviewer'].startswith('**HOLD**\n\n')
+                assert run.reports['verdict'] == 'HOLD'
                 assert all(role[0] in run.reports for role in ROLES)
                 assert run.reports['source_coverage'][0]['sentiment_basis'] == 'social_posts_and_headlines'
                 assert run.reports['sources']['companies'][0]['fundamentals']['metrics']['Revenue']['value'] == 1000
@@ -141,6 +152,7 @@ def test_all_missing_company_sources_do_not_trigger_invented_analyst_reports(com
     try:
         events = asyncio.run(collect())
         text = ''.join(e[1]['text'] for e in events if e[0] == 'delta')
+        assert text.startswith('**HOLD**\n\n')
         assert 'could not retrieve enough' in text
         assert 'not mean the company is healthy' in text
         with Session() as db:

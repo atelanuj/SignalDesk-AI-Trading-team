@@ -1,6 +1,7 @@
 from app.language import BEGINNER_GUIDANCE, is_learning_question
 from app.agent import SYSTEM
-from app.research import computed_summary
+from app.research import computed_summary, single_stock_answer
+import pytest
 
 
 def evidence(items):
@@ -42,3 +43,30 @@ def test_broad_screen_summary_shows_five_and_discloses_complete_coverage():
     assert 'TEST4.NS' in text and 'TEST5.NS' not in text
     assert 'complete results are in Market screener' in text
     assert BEGINNER_GUIDANCE in SYSTEM
+
+
+@pytest.mark.parametrize('verdict', ['BUY', 'HOLD', 'SELL'])
+@pytest.mark.parametrize('detailed', [False, True])
+def test_single_stock_overall_verdict_is_first_and_technical_signal_is_preserved(verdict, detailed):
+    data = evidence([{'symbol': 'TCS.NS', 'signal': 'BUY', 'as_of': '2026-11-13', 'stale': False}])
+    text = single_stock_answer(f'**{verdict}**\n\nReviewed finances and risk.', data, detailed)
+    assert text.startswith(f'**{verdict}**\n\n')
+    assert text.count(f'**{verdict}**') == 1
+    assert 'Reviewed finances and risk.' in text
+    assert 'TCS.NS' in text
+    assert ('| TCS.NS | BUY |' if detailed else 'TCS.NS — BUY') in text
+
+
+@pytest.mark.parametrize('output', ['**BUY / HOLD / SELL**\n\nAmbiguous.', 'BUY\n\nMissing format.', 'A report without a verdict.'])
+def test_invalid_reviewer_verdict_defaults_to_explicit_wait(output):
+    data = evidence([{'symbol': 'TCS.NS', 'signal': 'BUY'}])
+    text = single_stock_answer(output, data)
+    assert text.startswith('**HOLD**\n\n')
+    assert 'did not return a valid verdict' in text
+
+
+@pytest.mark.parametrize('signal,stale,available', [('BUY', True, True), ('NO_SCREEN', False, False), ('HOLD', False, True)])
+def test_buy_verdict_respects_missing_stale_and_entry_gates(signal, stale, available):
+    data = evidence([{'symbol': 'TCS.NS', 'signal': signal, 'stale': stale}])
+    data['technical_available'] = available
+    assert single_stock_answer('**BUY**\n\nAnalysis.', data).startswith('**HOLD**\n\n')

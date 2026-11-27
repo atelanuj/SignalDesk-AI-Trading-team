@@ -74,3 +74,36 @@ def test_backtest_api_validates_market_and_caps_work_before_provider_calls(monke
         assert client.post('/api/backtests',json={'market':'IN','symbols':['A.NS','B.NS','C.NS','D.NS']}).status_code==422
         assert client.post('/api/backtests',json={'market':'US','symbols':['TCS.NS']}).status_code==422
         assert len(calls)==1
+
+
+def test_whole_shares_retain_idle_cash_and_no_same_session_final_entry(monkeypatch):
+    data=bars(225)
+    monkeypatch.setattr(bt,'analyze',lambda s,p,st,**kw:{'signal':'BUY'})
+    r=bt.simulate('TCS.NS',data,['trend'],initial_cash=1050,fee_bps=0,slippage_bps=0,whole_shares=True)
+    assert r['trades'][0]['quantity']==10 and r['ending_cash']==1050
+    assert r['equity_curve'][0]['benchmark']==1050
+    final_date=data[-1]['date']
+    monkeypatch.setattr(bt,'analyze',lambda s,p,st,**kw:{'signal':'BUY' if len(p)==224 else 'HOLD'})
+    r=bt.simulate('TCS.NS',data,['trend'],whole_shares=True)
+    assert r['closed_trades']==0
+
+
+def test_selected_window_uses_earlier_warmup_without_boundary_price_leakage(monkeypatch):
+    data=bars(235);seen=[]
+    def analyze(s,p,st,**kw):seen.append(len(p));return {'signal':'HOLD'}
+    monkeypatch.setattr(bt,'analyze',analyze)
+    r=bt.simulate('TCS.NS',data,['trend'],start_date=data[225]['date'],end_date=data[229]['date'])
+    assert seen==[225,226,227,228,229]
+    assert r['start_date']==data[225]['date'] and r['end_date']==data[229]['date']
+    assert len(r['equity_curve'])==5
+    with pytest.raises(ValueError,match='warm-up'):
+        bt.simulate('TCS.NS',data,['trend'],start_date=data[100]['date'])
+
+
+def test_monthly_returns_compound_and_ratios_handle_no_variance():
+    curve=[{'date':'2024-01-31','equity':110.},{'date':'2024-02-28','equity':99.},{'date':'2024-03-31','equity':108.9}]
+    m=bt.performance_metrics(curve,100,[])
+    assert [c['return_pct'] for c in m['monthly_returns']]==[10.,-10.,10.]
+    assert m['profit_factor'] is None and m['sharpe_ratio'] is not None
+    flat=bt.performance_metrics([{'date':'2024-01-01','equity':100.},{'date':'2024-01-02','equity':100.}],100,[])
+    assert flat['sharpe_ratio'] is None and flat['annualized_return_pct'] is None

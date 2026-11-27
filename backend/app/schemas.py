@@ -1,4 +1,5 @@
 import re
+from datetime import date
 from decimal import Decimal
 from uuid import UUID
 from typing import Annotated, Literal
@@ -9,6 +10,7 @@ from .strategies import STRATEGIES
 
 class ScanRequest(BaseModel):
     market: Literal['IN', 'US'] = 'IN'
+    horizon: Literal['standard', '1w', '1m', '3m'] = 'standard'
     universe: Literal['watchlist', 'nifty50', 'nifty100', 'nifty_next50', 'nifty200', 'nifty_bank'] = 'watchlist'
     universe_source: str | None = None
     universe_fetched_at: str | None = None
@@ -58,6 +60,7 @@ class ScanRequest(BaseModel):
 
 class ChatRequest(BaseModel):
     market: Literal['IN', 'US'] = 'IN'
+    horizon: Literal['standard', '1w', '1m', '3m'] = 'standard'
     conversation_id: str = Field(min_length=36, max_length=36)
     message: str = Field(min_length=1, max_length=4000)
     symbols: list[str] = Field(default_factory=lambda: DEFAULT_SYMBOLS.copy(), min_length=1, max_length=20)
@@ -119,6 +122,27 @@ class CompanyResearchRequest(BaseModel):
     @model_validator(mode='after')
     def valid_symbols(self):
         self.symbols = ScanRequest(market=self.market, symbols=self.symbols).symbols
+        return self
+
+
+class BacktestLabRequest(ScanRequest):
+    symbols: list[str] = Field(min_length=1, max_length=3)
+    initial_cash: float = Field(default=100000, ge=100, le=100000000, allow_inf_nan=False)
+    fee_bps: float = Field(default=10, ge=0, le=100, allow_inf_nan=False)
+    slippage_bps: float = Field(default=10, ge=0, le=100, allow_inf_nan=False)
+    whole_shares: bool = True
+    start_date: date | None = None
+    end_date: date | None = None
+    source_run_id: UUID | None = None
+
+    @model_validator(mode='after')
+    def lab_limits(self):
+        if self.universe != 'watchlist':
+            raise ValueError('Research runs accept one to three explicitly selected stocks.')
+        if self.start_date and self.end_date and self.start_date > self.end_date:
+            raise ValueError('Start date must be before or equal to end date.')
+        if self.end_date and self.end_date > date.today():
+            raise ValueError('End date cannot be in the future.')
         return self
 
 

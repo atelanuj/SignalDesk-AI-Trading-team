@@ -49,3 +49,32 @@ def test_company_tool_routes_to_checked_research_without_borrowing_other_stock_s
                 db.execute(delete(Conversation).where(Conversation.id == cid))
                 if sid:
                     db.execute(delete(Scan).where(Scan.id == sid))
+
+
+@pytest.mark.parametrize('selected,message,expected', [('1m','Review finances for TCS.NS','1m'),('1w','Review TCS.NS for three months','3m')])
+def test_agent_holding_period_reaches_checked_research(monkeypatch,company_sources,selected,message,expected):
+    captured={}
+    function=SimpleNamespace(name='company_research',arguments='{"symbols":["TCS.NS"]}')
+    call=SimpleNamespace(id='period-call',function=function)
+    choice=SimpleNamespace(tool_calls=[call],content=None,model_dump=lambda **kw:{'role':'assistant','tool_calls':[{'id':call.id,'type':'function','function':{'name':function.name,'arguments':function.arguments}}]})
+    fake=SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=AsyncMock(return_value=SimpleNamespace(choices=[SimpleNamespace(message=choice)])))),close=AsyncMock())
+    monkeypatch.setattr('app.agent.API_KEY','test-key')
+    monkeypatch.setattr('app.agent.AsyncOpenAI',lambda **kw:fake)
+    monkeypatch.setattr('app.agent.collect_evidence',lambda *a:company_sources)
+    async def evaluation(client,request,context,system,company_sources=None):
+        captured['horizon']=request.horizon
+        yield 'delta',{'text':'Checked selected holding period.'}
+    monkeypatch.setattr('app.agent.stream_evaluation',evaluation)
+    cid=None
+    try:
+        with TestClient(app) as client:
+            cid=client.post('/api/conversations').json()['id']
+            response=client.post('/api/chat',json={'conversation_id':cid,'market':'IN','horizon':selected,'message':message})
+            assert response.status_code==200 and 'Checked selected holding period.' in response.text
+            assert captured['horizon']==expected
+            assert 'holding_period' in fake.chat.completions.create.call_args.kwargs['messages'][0]['content']
+    finally:
+        if cid:
+            with Session.begin() as db:
+                db.execute(delete(Message).where(Message.conversation_id==cid))
+                db.execute(delete(Conversation).where(Conversation.id==cid))

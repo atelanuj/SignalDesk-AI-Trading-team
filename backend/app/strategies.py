@@ -2,6 +2,7 @@
 import math
 import numpy as np
 import pandas as pd
+from .horizons import profile, horizon_votes
 
 STRATEGIES = {
     'trend': {'name': 'Trend following', 'description': 'BUY when close > SMA50 > SMA200; SELL when close < SMA50 < SMA200.'},
@@ -30,7 +31,8 @@ def wilder_rsi(close, period=14):
     return pd.Series(values, index=close.index)
 
 
-def analyze(symbol, bars, selected, currency='USD', source='Yahoo Finance / yfinance', fetched_at=None, as_of_date=None):
+def analyze(symbol, bars, selected, currency='USD', source='Yahoo Finance / yfinance', fetched_at=None, as_of_date=None, horizon='standard'):
+    holding = profile(horizon)
     df = pd.DataFrame(bars)
     if len(df) < 220:
         raise ValueError('At least 220 completed daily bars are required.')
@@ -72,6 +74,9 @@ def analyze(symbol, bars, selected, currency='USD', source='Yahoo Finance / yfin
     vote('breakout', breakout, f'Prior 20-day range {prev_low:.2f}–{prev_high:.2f}; volume {vol_ratio:.2f}x average.')
     score = sum(x['score'] for x in votes) / len(votes) if votes else 0
     raw_signal = 'BUY' if score >= .4 else 'SELL' if score <= -.4 else 'HOLD'
+    horizon_indicators = {}
+    if horizon != 'standard':
+        votes, score, raw_signal, horizon_indicators = horizon_votes(bars, horizon)
     age = ((as_of_date or pd.Timestamp.now(tz='UTC').date()) - pd.Timestamp(df['date'].iloc[-1]).date()).days
     stale = age > 7
     signal = 'HOLD' if stale else raw_signal
@@ -79,14 +84,15 @@ def analyze(symbol, bars, selected, currency='USD', source='Yahoo Finance / yfin
     stop = max(0, close - 2 * atr) if signal == 'BUY' else None
     target = close + 4 * atr if signal == 'BUY' else None
     return {
+        'holding_period': holding,
         'symbol': symbol, 'currency': currency, 'price': number(close),
         'change_pct': number((close / c.iloc[-2] - 1) * 100),
         'signal': signal, 'score': number(score),
         'agreement_pct': round(sum(x['signal'] == signal for x in votes) / len(votes) * 100) if votes else 0,
         'as_of': str(df['date'].iloc[-1]), 'fetched_at': fetched_at, 'source': source,
         'stale': stale, 'warnings': ['Latest completed bar is more than 7 calendar days old; signal forced to HOLD.'] if stale else [],
-        'indicators': {'sma50': number(sma50), 'sma200': number(sma200), 'rsi14': number(rsi), 'macd': number(macd.iloc[-1]), 'macd_signal': number(macd_signal.iloc[-1]), 'bollinger_lower': number(lower), 'bollinger_upper': number(upper), 'atr14': number(atr), 'volume_ratio': number(vol_ratio)},
-        'risk': {'stop_reference': number(stop) if stop is not None else None, 'target_reference': number(target) if target is not None else None, 'atr_pct': number(atr/close*100), 'note': 'Illustrative long setup: 2 ATR invalidation, 4 ATR target. SELL means reduce/exit a long position.'},
+        'indicators': {**horizon_indicators, 'sma50': number(sma50), 'sma200': number(sma200), 'rsi14': number(rsi), 'macd': number(macd.iloc[-1]), 'macd_signal': number(macd_signal.iloc[-1]), 'bollinger_lower': number(lower), 'bollinger_upper': number(upper), 'atr14': number(atr), 'volume_ratio': number(vol_ratio)},
+        'risk': {'stop_reference': number(stop) if stop is not None else None, 'target_reference': number(target) if target is not None else None, 'atr_pct': number(atr/close*100), 'note': 'Illustrative long setup: 2 ATR invalidation, 4 ATR scenario reference, not an expected return. SELL means reduce/exit a long position.' + (' Horizon backtests use a maximum holding period and a close-based 2 ATR invalidation checked for next-open exit, not intraday stop orders. Max 25% allocation and 1% estimated entry risk; gaps can exceed that risk.' if horizon != 'standard' else '')},
         'strategies': votes,
         'chart': [{'date': str(row['date']), 'close': number(row['close'])} for row in bars[-90:]],
     }

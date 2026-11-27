@@ -14,7 +14,10 @@ from .schemas import ChatRequest, ScanRequest, WatchlistRequest, WatchlistSymbol
 from .company_data import collect_evidence
 from .backtest import collect_backtests
 from .journal import router as journal_router
+from .lab import router as lab_router
 from .strategies import STRATEGIES
+from .horizons import PROFILES, profile
+from .kronos import collect_kronos
 from .universes import get_universe, universe_options
 from .research import PROCESS_ID
 
@@ -29,6 +32,7 @@ async def lifespan(app):
 
 app = FastAPI(title='Signal Desk API', version='1.0.0', lifespan=lifespan, docs_url='/api/docs', openapi_url='/api/openapi.json', redoc_url=None)
 app.include_router(journal_router)
+app.include_router(lab_router)
 
 
 def scan_dict(scan):
@@ -44,7 +48,7 @@ def health():
 
 @app.get('/api/config')
 def config():
-    return {'model': MODEL, 'ai_configured': bool(API_KEY), 'default_market': 'IN', 'strategies': [{'id': k, **v} for k, v in STRATEGIES.items()], 'screen_universes': universe_options(), 'universes': {'US leaders': US_SYMBOLS, 'NSE leaders': NSE_SYMBOLS}}
+    return {'model': MODEL, 'ai_configured': bool(API_KEY), 'default_market': 'IN', 'holding_periods': [profile(k) for k in PROFILES], 'strategies': [{'id': k, **v} for k, v in STRATEGIES.items()], 'screen_universes': universe_options(), 'universes': {'US leaders': US_SYMBOLS, 'NSE leaders': NSE_SYMBOLS}}
 
 
 @app.get('/api/universes/{universe}')
@@ -73,11 +77,20 @@ def company_research(symbol: str, market: str = Query('IN', pattern='^(IN|US)$')
     return collect_evidence(request.symbols, request.market)
 
 
+@app.get('/api/companies/{symbol}/kronos')
+def kronos_forecast(symbol: str, market: str = Query('IN', pattern='^(IN|US)$'), horizon: str = Query('1w', pattern='^(standard|1w|1m|3m)$')):
+    try:
+        request = CompanyResearchRequest(market=market, symbols=[symbol])
+    except ValueError:
+        raise HTTPException(422, 'Use a valid ticker in the selected market.')
+    return collect_kronos(request.symbols, market, horizon)
+
+
 @app.post('/api/backtests')
 def backtest(request: ScanRequest):
     if request.universe != 'watchlist' or len(request.symbols) > 3:
         raise HTTPException(422, 'Backtest one to three stocks at a time.')
-    return collect_backtests(request.symbols, request.strategies)
+    return collect_backtests(request.symbols, request.strategies, horizon=request.horizon) if request.horizon != 'standard' else collect_backtests(request.symbols, request.strategies)
 
 
 def watchlist_value(db, market):

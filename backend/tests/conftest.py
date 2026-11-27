@@ -11,4 +11,14 @@ def company_sources():
 
 @pytest.fixture(autouse=True)
 def avoid_live_backtests_in_research_unit_tests(monkeypatch):
-    monkeypatch.setattr('app.research.collect_backtests', lambda symbols, strategies: {'items':[{'symbol':s,'status':'unavailable','message':'Unit fixture: no live provider'} for s in symbols[:3]],'omitted_symbols':symbols[3:],'note':'Unit fixture'})
+    monkeypatch.setattr('app.research.collect_backtests', lambda symbols, strategies, **kwargs: {'items':[{'symbol':s,'status':'unavailable','message':'Unit fixture: no live provider'} for s in symbols[:3]],'omitted_symbols':symbols[3:],'note':'Unit fixture'})
+
+
+@pytest.fixture(autouse=True)
+def avoid_live_patterns_in_research_unit_tests(monkeypatch):
+    monkeypatch.setattr('app.research.collect_patterns', lambda symbols, market: {'companies': [], 'omitted_symbols': [], 'note': 'Unit fixture: no live pattern provider'})
+
+
+@pytest.fixture(autouse=True)
+def avoid_live_kronos_in_research_unit_tests(monkeypatch):
+    monkeypatch.setattr('app.research.collect_kronos', lambda *args, **kwargs: {'companies': [], 'omitted_symbols': [], 'note': 'Unit fixture: no live model', 'source':'https://github.com/shiyu-coder/Kronos'})

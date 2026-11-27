@@ -126,6 +126,17 @@ class ResearchSourceCache(Base):
     data: Mapped[dict] = mapped_column(JSONB)
 
 
+class BacktestRun(Base):
+    __tablename__ = 'backtest_runs'
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, index=True)
+    market: Mapped[str] = mapped_column(String(2), index=True)
+    status: Mapped[str] = mapped_column(String(20), default='running')
+    request: Mapped[dict] = mapped_column(JSONB)
+    result: Mapped[dict] = mapped_column(JSONB, default=dict)
+    inputs: Mapped[dict] = mapped_column(JSONB, default=dict)
+
+
 engine = create_engine(DATABASE_URL, pool_pre_ping=True)
 Session = sessionmaker(engine, expire_on_commit=False)
 

@@ -33,8 +33,9 @@ PostgreSQL data survives `down` in the `postgres_data` named volume. Do not add 
 - Screen a watchlist on demand or on a configured interval.
 - Calculate five transparent daily-bar strategies and aggregate BUY / SELL / HOLD.
 - Inspect the price chart, per-rule evidence, data date, agreement, and illustrative ATR risk references for each asset.
-- Ask Nemotron to screen prices or fetch company evidence, then run separate technical, company-finance, news and sentiment analysts before supporting/opposing researchers, a research manager, paper trader, risk manager and final reviewer. **View AI role reports** opens the saved public reports and dated source snapshot.
+- Ask Nemotron to screen prices or fetch company evidence, then run separate technical, candlestick/chart-pattern, company-finance, news and sentiment analysts before supporting/opposing researchers, a research manager, paper trader, risk manager and final reviewer. **View AI role reports** opens the saved public reports and dated source snapshot.
 - Record manual long-only simulated entries and exits, fees, theses and reflections in the **Paper trading journal**, with separate India/US records and realized/unrealized P&L.
+- Compare each journal entry with the latest available regular-session market price: signed up/down percentage before fees, quote time and source. **Refresh journal** fetches Yahoo Finance 1-minute closes (cached for up to one minute); closed markets show the last available session price, and provider failures show unavailable. This comparison also appears for closed trades without changing their realized P&L. The full-width trade log includes target progress, quote-based target/stop observations, CSV export and a selectable daily price chart with 1M/3M/1Y ranges and manual level lines. Daily adjusted-close P&L remains separate; the wallet display uses current quotes when every open holding has one, otherwise it labels the saved daily valuation.
 - Add individual screener results to the saved watchlist without replacing its other members.
 - Persist watchlists, scans, research reports, paper trades, price cache and conversations in PostgreSQL.
 - Keep scan work in a separate worker so price downloads do not block the API.
@@ -56,13 +57,14 @@ The default audience is someone completely new to trading. Responses explain **w
 
 BUY is a price-rule label for further study, HOLD means no clear new signal under the selected rules, and SELL concerns reviewing an exit only if you already own shares. None of these predicts profit. A wider company review can recommend waiting despite a technical BUY. A small social-post sample never represents all investors.
 
-### Four independent analyst checks
+### Five independent analyst checks
 
 The workflow follows the analyst → supporting/opposing research → trader → risk → final-review structure in [TauricResearch/TradingAgents](https://github.com/TauricResearch/TradingAgents#tradingagents-framework). It is an independent bounded implementation using NVIDIA Nemotron, rather than an import of the upstream LangGraph package.
 
 | Analyst | Checked evidence | Important limits |
 | --- | --- | --- |
 | Price / technical | Adjusted completed daily prices and volume; five Python rules | Requires 220 usable bars; stale data forces HOLD. |
+| Candlestick / chart patterns | Completed 5m, 15m, hourly, daily, weekly and monthly OHLCV; explicit candle-shape and chart-pattern heuristics, SMA trend and historical next-candle analogues | Up to three stocks; provider gaps and insufficient samples are explicit. Conditional scenarios and sample frequencies are not calibrated forecasts. |
 | Company finances | Yahoo Finance identity, valuation/profit/debt/cash snapshot, and up to four annual periods of income statements, balance sheets and cash flows | Provider figures may be incomplete. Financial-statement currency can differ from quote currency. Period end is not a verified filing/publication date. |
 | News | Up to eight matching headlines and feed summaries from Google News per company, published within the last seven days | Full articles, paywalled content, comprehensive global news and macro feeds are not fetched. |
 | Sentiment | Up to eight recent matching public Reddit posts per company, plus a separately labelled interpretation of headline tone | Reddit can block requests. No posts is not neutral sentiment. No engagement counts, complete comment threads, StockTwits stream or broad investor consensus are claimed. |
@@ -77,13 +79,23 @@ A review checks broader company sources for **at most three stocks**, selected f
 
 1. **Route the question.** Price screens use the validated `screen_market` tool. Finance, news and sentiment questions can use `company_research` without requiring a technical price scan; no BUY/HOLD/SELL label is invented for that request. Simple definition questions can receive a direct beginner explanation.
 2. **Collect source evidence.** Retrieve and cache dated company statements, headlines and public-post samples. Preserve errors and coverage gaps in the saved research snapshot.
-3. **Run independent analyst roles.** Technical, fundamentals, news and sentiment checks use separate model calls, with up to two running at once. Each receives its relevant source data. A role with no usable evidence saves an explicit unavailable result instead of asking the model to guess. The supporting/opposing review starts after the analyst checks finish.
+3. **Run independent analyst roles.** Technical, chart-pattern, fundamentals, news and sentiment checks use separate model calls, with up to two running at once. Each receives its relevant source data. A role with no usable evidence saves an explicit unavailable result instead of asking the model to guess. The supporting/opposing review starts after the analyst checks finish.
 4. **Supporting and opposing researchers.** Compare all checked analyst reports alongside the original source evidence, cite source links and identify contradictory evidence and missing information. This is one bounded debate round. Later roles retain the original source data so a previous model report is never the sole factual authority.
 5. **Research manager and hypothetical paper trader.** Weigh the reports, retain the deterministic technical label, and describe a long-only practice idea or reasons to wait. Missing price evidence means no invented entry, stop or target. No journal or wallet action is performed by the AI.
 6. **Risk manager.** Review price swings, company finances, dated news, sample sentiment and gaps. Saved same-market paper positions, reflections and virtual balances are simulated context, never real wealth. A research deferral does not block a user's manual paper entry.
-7. **Final reviewer.** Stream a plain-English synthesis with checked source links and dates. A Python-generated introduction keeps technical facts distinct from interpretation, and an app-generated footer guarantees links to retrieved records and exact feed statuses. Save each public role report, report status and source snapshot in `research_runs`. The full-data path uses ten role calls plus the initial router call; unavailable channels are skipped transparently. Failed/interrupted work is marked incomplete. AI interpretations can still make mistakes; compare them with the saved records.
+7. **Final reviewer.** Stream a plain-English synthesis with checked source links and dates. A Python-generated introduction keeps technical facts distinct from interpretation, and an app-generated footer guarantees links to retrieved records and exact feed statuses. Save each public role report, report status and source snapshot in `research_runs`. The full-data path uses eleven role calls plus the initial router call; unavailable channels are skipped transparently. Failed/interrupted work is marked incomplete. AI interpretations can still make mistakes; compare them with the saved records.
 
 For example, two BUY votes and three HOLD votes score `(1 + 1 + 0 + 0 + 0) / 5 = 0.4`, giving a technical BUY with 40% matching-rule agreement. That is not a 40% chance of profit. An adverse company-finance or news review can still justify deferring the practice idea while the screener's computed label stays BUY.
+
+### Candlestick and chart-pattern analyst
+
+Every new stock review checks up to three stocks across **5m, 15m, hourly, daily, weekly and monthly** candles. The independent analyst joins the supporting/opposing, manager, trader, risk and final-review flow. It preserves the separate deterministic technical vote and the bold overall verdict. Older saved reviews remain intact and are labelled as predating this role.
+
+Deterministic evidence identifies doji, hammer/shooting-star shapes, engulfing and inside bars, prior 20-candle range breaks, double-top/bottom candidates with a separate neckline check, and converging swing highs/lows. Trend uses the last close, SMA5/SMA20 alignment and a 20-candle fitted slope. These are disclosed heuristics, not a comprehensive or validated pattern-recognition system. A candidate is not a confirmed formation.
+
+Next-candle scenarios use historical candles with the same body direction and same side of their trailing SMA20, counting only already-observed successors. At least 20 matching samples are required. The report separates next-body sample frequencies from close-to-close return scenarios (historical 10th/50th/90th percentiles). These are in-sample analogues, not calibrated probabilities, walk-forward forecasts, prediction intervals or promised next OHLC values. Stale prices suppress the outlook. Missing candles, short histories and omitted stocks remain visible.
+
+Inputs use adjusted OHLCV; current daily/week/month periods are excluded, and intraday candles are excluded until the interval elapses. Monthly history is requested for up to ten years; provider availability varies. Checks cache for about five minutes, reuse the normal daily cache, and retain the input candles and timestamps with the research run. Models receive compact statistics and three recent candles per timeframe. **View AI role reports** includes the saved candle chart, timeframe table, reference levels, analogue sample sizes and the separate AI report. Large screens retain the three-stock analysis cap.
 
 ### Inspect the sources
 
@@ -94,6 +106,20 @@ The source panel includes financial metrics with explicit currencies/units, annu
 ## Find stocks from chat
 
 Use **Find me a good stock to start with**, **Trending stocks**, or the persistent chat shortcuts. India discovery resolves and screens the complete **current NIFTY 50**; US discovery screens the configured US leaders sample. It does not replace your saved watchlist. Starter candidates rank by technical rule score, then lower ATR percentage (historical daily price swings). Trending candidates rank above their 50-session average first, then relative daily volume and daily percentage change. These are price/volume trends, not social-media popularity or an exchange-wide search. Failed and stale stocks are disclosed; the first three fresh ranked candidates receive the wider AI review. A ranking cannot establish which stock is safe, suitable or best for you. The chat shows stock-specific **Click to paper trade** and **Backtest rules** actions linked to that reply's actual screen/source records.
+
+## Backtest Lab: Vibe-Trading reference
+
+The frontend and experiment workflow are independently adapted from [HKUDS/Vibe-Trading](https://github.com/HKUDS/Vibe-Trading), especially its [equity/drawdown chart](https://github.com/HKUDS/Vibe-Trading/blob/main/frontend/src/components/charts/EquityChart.tsx), [monthly returns heatmap](https://github.com/HKUDS/Vibe-Trading/blob/main/frontend/src/components/charts/MonthlyReturnsHeatmap.tsx), [run cards](https://github.com/HKUDS/Vibe-Trading/blob/main/frontend/src/components/run/RunCard.tsx), [Research Lab](https://github.com/HKUDS/Vibe-Trading/tree/main/agent/src/research_lab), and [India equity engine](https://github.com/HKUDS/Vibe-Trading/blob/main/agent/backtest/engines/india_equity.py). The upstream is MIT licensed; this implementation retains Signal Desk's own React/FastAPI architecture, validated price rules and India-first market boundaries. It does not import or execute upstream agent-generated strategy code.
+
+The chat welcome screen groups prompts into stock discovery, company/risk research, practice trading and backtesting; the chat also has a direct **Open Backtest Lab** shortcut. Open **Backtest Lab** in the sidebar. Set one to three stocks, selected rules, optional test dates, starting capital, fees and slippage per side, and whole-share sizing. The lab defaults to whole shares with uninvested cash retained; the legacy chat quick-backtest path retains fractional-share defaults. The earliest available test date needs 220 prior warm-up bars; requesting an earlier date produces an explicit error rather than silently changing the request. Both resolved dates appear on the report. No new positions open on the final test session, avoiding a same-day forced entry/exit.
+
+Reports include strategy versus buy-and-hold equity, a linked session inspector, daily drawdown, monthly return cells, annualized return/volatility and Sharpe, a paginated trade log, and trade CSV download. Sharpe assumes a zero cash rate and 252 sessions/year; constant-return samples have no finite ratio. Annualized growth is omitted for periods shorter than 30 calendar days. The first and last monthly cells can represent partial months. Benchmark costs and share sizing match the strategy assumptions.
+
+Every lab experiment is saved to PostgreSQL in **backtest_runs**, with validated settings, complete adjusted OHLCV inputs, fetch time, engine version and SHA-256 fingerprint. **Rerun saved prices** creates a separate record using the original prices, so changing fees/rules does not silently download revised data. Existing records are never overwritten. Compare saved runs side by side; different snapshot hashes and date ranges remain visible. **Export JSON** includes input prices and full results for independent inspection. History is separated by India/US and survives browser closure; simulation capital is independent of the paper wallet.
+
+This adopts the upstream's chart-led research and reproducible-run patterns, not its complete trading platform. Multi-engine execution, arbitrary generated strategies, broker connections, statutory Indian delivery charges/circuit simulation, automatic parameter search, walk-forward optimization and final holdout evaluation are not bundled. Generic user-selected fees must not be described as an official broker/tax schedule. Comparing variants on the same history can overfit the past. Cached adjusted prices may be revised and current constituent selection has survivorship bias.
+
+API: **POST /api/lab/runs**, **GET /api/lab/runs?market=IN**, **GET /api/lab/runs/{id}**, **GET /api/lab/runs/{id}/export**. New table creation is additive; existing research, journal and wallet tables are preserved.
 
 ## Historical backtesting
 
@@ -167,6 +193,12 @@ To enable repeated **technical** scans of the saved **Indian** watchlist, set `S
 flowchart TD
     A[Browser: India default / US toggle + dark or light theme] --> B[React UI through Nginx]
     B --> C{Research request}
+    C -->|Backtest Lab| LB[Validate dates, rules, capital, costs and share sizing]
+    LB --> LS[Freeze adjusted bars or reuse a saved price snapshot]
+    LS --> LE[Historical next-session simulation + matched benchmark]
+    LE --> LR[PostgreSQL immutable run record + input fingerprint]
+    LR --> LV[Equity, drawdown, monthly returns, trades and exports]
+    LV --> B
     C -->|Chat| D[FastAPI: persist conversation + selected market]
     D --> E[NVIDIA Nemotron routes request]
     E -->|screen_market| F[Validate market, tickers and strategies]
@@ -249,3 +281,34 @@ Vite proxies to `localhost:8000`. To expose the backend for development, create 
 
 Inspired by [HKUDS/AI-Trader](https://github.com/HKUDS/AI-Trader) for agent-oriented market workflows and [TauricResearch/TradingAgents](https://github.com/TauricResearch/TradingAgents) for evidence, opposing analytical perspectives, and risk synthesis. This is an original standalone implementation, not a fork or bundled deployment of either project. See [NVIDIA's model reference](https://docs.api.nvidia.com/nim/reference/nvidia-nemotron-3-ultra-550b-a55b) for provider details.
 
+
+
+## Holding-period research: 1 week, 1 month, 3 months
+
+Choose **Holding period** in the header before starting a new screen or chat. Daily signals preserves the original five selectable rules. The new profiles replace those selections with three fixed, equally reported checks; a BUY requires two positive checks including the rising slow-average trend filter. SELL requires at least two negative checks and means review a long exit.
+
+| Profile | Approximate maximum hold | Trend filter | Momentum | Prior-range breakout |
+| --- | --- | --- | --- | --- |
+| 1 week | 5 exchange sessions | close > SMA10 > rising SMA50 | 5-session return | 10 sessions |
+| 1 month | 21 exchange sessions | close > SMA20 > rising SMA100 | 21-session return | 20 sessions |
+| 3 months | 63 exchange sessions | close > SMA50 > rising SMA200 | 63-session return | 55 sessions |
+
+Upside breakouts require volume at least 1.2 times the prior 20-session average. Momentum confirms only on the matching side of the slow average. Downside range breaks can support an exit without a volume requirement. These are swing/position trading periods, not multi-year investing. They adapt trend/momentum concepts; the exact parameters have **not** been proven optimal. Research rationale: [Moskowitz, Ooi & Pedersen (2012), Time Series Momentum](https://www.aqr.com/Insights/Research/Journal-Article/Time-Series-Momentum) and [CME technical-analysis education](https://www.cmegroup.com/education/courses/trading-and-analysis/technical-analysis). Evidence from diversified futures is not proof of an edge in individual NSE/BSE/US stocks.
+
+The period is saved with each scan, passed into stock discovery and AI analyst evidence, and retained with saved Backtest Lab experiments. A single explicit “one week”, “one month” or “three months” in chat can change the requested profile. Multi-period comparisons need separate screens/experiments; one scan has one profile. Loading an older scan preserves its original daily profile rather than relabelling it. Switching profiles clears mismatched results until a matching scan is loaded or run.
+
+Horizon backtests use only bars before each order, fill at the next session open, exit after at most 5/21/63 held sessions or a SELL, and check a fixed entry-minus-2-ATR invalidation at the previous close for a next-open exit. This is **not** an intraday stop-price fill: overnight gaps can lose more. Entries use at most 25% of available cash and a 1% estimated cash risk budget including estimated costs; these are simulation assumptions, not personalized sizing advice. The displayed 4 ATR level is an illustrative scenario and is not a simulated exit order. The buy-and-hold benchmark invests all initial cash, so exposures differ. Backtests use the available two-year adjusted history after 220 warm-up sessions, show actual fees, slippage, drawdown and trade count, and warn on fewer than ten closed trades. No parameter optimization, independent holdout validation, future company evidence, forecast-driven execution or guaranteed “best returns” is claimed. Paper-journal exits remain manual.
+
+## Optional local Kronos candle scenarios
+
+[Kronos](https://github.com/shiyu-coder/Kronos) is an OHLCV sequence forecasting model, not a named-pattern recognition API. The existing six-timeframe shape/pattern detector remains responsible for observed candles. The new local service uses **Kronos-mini** (4.1M parameters; chosen for local CPU inference), its matching tokenizer, pinned upstream/model revisions, CPU inference, 128 completed daily context candles and three seeded stochastic samples averaged internally (seed 7). These generated candles are separate experimental scenarios; no local out-of-sample accuracy, calibrated probability, profit expectation or Indian-market fine-tuning is claimed.
+
+Start it with:
+
+```sh
+docker compose --profile kronos up --build -d
+```
+
+The first start downloads public weights from Hugging Face into the `kronos_models` named volume. No API key or public port is needed. The service is limited to two CPUs and 2 GB RAM and serializes inference. `KRONOS_URL` defaults to the internal `http://kronos:8001`; set it to an empty string to disable model calls. Without the optional profile running, model requests show unavailable while normal screens continue.
+
+Open a screened stock's **View evidence → Kronos candle outlook**, or request a new stock review and open **View AI role reports**. Daily signals uses a five-session model scenario; the other profiles use 5/21/63 scheduled sessions. NSE, BSE or NYSE calendar dates come from the packaged exchange calendar and can differ after unscheduled closures. Requests require at least 60 recent daily candles; stale data, invalid generated OHLCV, a busy model or a timeout produce an explicit unavailable result. Results are cached in backend memory for up to approximately 15 minutes and include input hash, model/tokenizer/code revisions, context length, seed and sample count. Prices are sent only to the configured local inference service; model weights are downloaded, not uploaded market histories. Forecasts never alter a technical signal, historical backtest, journal balance or order.

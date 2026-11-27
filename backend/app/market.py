@@ -8,6 +8,7 @@ import yfinance as yf
 
 from .db import PriceCache, Session
 from .strategies import analyze
+from .horizons import profile, NOTE as HORIZON_NOTE
 
 logger = logging.getLogger(__name__)
 
@@ -46,7 +47,7 @@ def screen(request):
     def one(symbol):
         try:
             data = history(symbol, request.refresh)
-            return {'item': analyze(symbol, data['bars'], request.strategies, currency=data['currency'], fetched_at=data['fetched_at'])}
+            return {'item': analyze(symbol, data['bars'], request.strategies, currency=data['currency'], fetched_at=data['fetched_at'], horizon=request.horizon)}
         except Exception:
             logger.warning('Market data unavailable for %s', symbol)
             return {'error': {'symbol': symbol, 'message': 'Price history unavailable or insufficient. Check the ticker and try again; the provider may be rate limited.'}}
@@ -58,8 +59,8 @@ def screen(request):
     return {
         'items': items, 'errors': [o['error'] for o in outputs if 'error' in o],
         'generated_at': datetime.now(timezone.utc).isoformat(),
-        'strategies': request.strategies,
+        'strategies': request.strategies, 'holding_period': profile(request.horizon),
         'counts': {s: sum(x['signal'] == s for x in items) for s in ['BUY', 'SELL', 'HOLD']},
-        'method': 'Equal-weight votes: BUY at score >= 0.4, SELL at <= -0.4, otherwise HOLD. Agreement is the share of selected strategies matching the final signal, not a probability of profit.',
+        'method': HORIZON_NOTE if request.horizon != 'standard' else 'Equal-weight votes: BUY at score >= 0.4, SELL at <= -0.4, otherwise HOLD. Agreement is the share of selected strategies matching the final signal, not a probability of profit.',
         'data_note': 'Adjusted, completed daily bars from Yahoo Finance via yfinance. Current exchange day excluded. Prices can be delayed; coverage is limited to the selected watchlist or index constituents.',
     }

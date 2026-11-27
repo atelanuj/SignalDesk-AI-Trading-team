@@ -4,11 +4,11 @@ from .universes import get_universe
 from .config import US_SYMBOLS
 
 
-def discovery_request(market, strategies):
+def discovery_request(market, strategies, horizon='standard'):
     if market == 'IN':
         u = get_universe('nifty50')
-        return ScanRequest(market=market, universe='nifty50', symbols=u['symbols'], strategies=strategies, universe_source=u['source'], universe_fetched_at=u['fetched_at'])
-    return ScanRequest(market=market, symbols=US_SYMBOLS, strategies=strategies)
+        return ScanRequest(market=market, universe='nifty50', symbols=u['symbols'], strategies=strategies, horizon=horizon, universe_source=u['source'], universe_fetched_at=u['fetched_at'])
+    return ScanRequest(market=market, symbols=US_SYMBOLS, strategies=strategies, horizon=horizon)
 
 
 def rank_discovery(result, mode, market):
