@@ -9,6 +9,7 @@ import time
 import httpx
 from .market import history
 from .horizons import profile
+from .forecast_tracking import record_forecast
 
 NOTE = ('Experimental Kronos-mini OHLCV scenario, not a named-pattern classifier, a validated return forecast, '
         'a confidence interval or trading advice. No NSE/US fine-tuning or local out-of-sample accuracy has been established. '
@@ -61,6 +62,9 @@ def collect_kronos(symbols, market, horizon='standard'):
                     row['observed_close'] = bars[-1]['close']
                     row['as_of'] = bars[-1]['date']
                     row['fetched_at'] = datetime.now(timezone.utc).isoformat()
+                    if row.get('status') == 'available':
+                        try:row['tracking_id'] = record_forecast(row, bars, market, horizon)
+                        except Exception:row['tracking_warning'] = 'This forecast could not be saved for future accuracy tracking.'
             except (ValueError, KeyError, TypeError, IndexError):
                 row.update(status='unavailable',message='Completed daily price input unavailable or invalid.')
             except Exception:

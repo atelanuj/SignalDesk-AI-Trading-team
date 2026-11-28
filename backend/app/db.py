@@ -137,6 +137,19 @@ class BacktestRun(Base):
     inputs: Mapped[dict] = mapped_column(JSONB, default=dict)
 
 
+class ForecastRecord(Base):
+    __tablename__ = 'forecast_records'
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    fingerprint: Mapped[str] = mapped_column(String(64), unique=True)
+    issued_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, index=True)
+    market: Mapped[str] = mapped_column(String(2), index=True)
+    symbol: Mapped[str] = mapped_column(String(24), index=True)
+    horizon: Mapped[str] = mapped_column(String(12), index=True)
+    prediction: Mapped[dict] = mapped_column(JSONB)
+    input_bars: Mapped[list] = mapped_column(JSONB)
+    evaluation: Mapped[dict] = mapped_column(JSONB, default=dict)
+
+
 engine = create_engine(DATABASE_URL, pool_pre_ping=True)
 Session = sessionmaker(engine, expire_on_commit=False)
 

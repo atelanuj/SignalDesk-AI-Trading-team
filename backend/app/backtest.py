@@ -7,7 +7,7 @@ from .strategies import analyze, STRATEGIES
 from .horizons import profile
 
 NOTE = ('Historical price-rule simulation only, not a prediction. Adjusted OHLC includes provider corporate-action revisions. '
-        'No historical company/news/sentiment reconstruction, parameter optimization or out-of-sample validation. '
+        'No historical company/news/sentiment reconstruction, parameter optimization or independent prospective validation. '
         'Long only, all available simulation cash per entry subject to the selected share-size setting; HOLD retains a position, SELL exits. '
         'Signal after completed close executes at next session open. Final position liquidated at last close. '
         'No new entries on the final session. No stop/target orders, taxes, circuit limits, liquidity limits or broker-specific charges simulated. '
@@ -39,6 +39,8 @@ def simulate(symbol, bars, strategies, initial_cash=100000, fee_bps=10, slippage
     trades, curve = [], []
     total_fees, total_slippage, exposure_sessions = 0., 0., 0
     entry = None
+    capital_exposure_sum = 0.
+    benchmark_allocation_pct = 100. if not horizon_mode else 0.
     def exit_position(raw, stamp, reason):
         nonlocal cash, shares, entry, total_fees, total_slippage
         fill = raw * (1-slip)
@@ -58,6 +60,10 @@ def simulate(symbol, bars, strategies, initial_cash=100000, fee_bps=10, slippage
         # Only the prefix ending yesterday is visible when selecting today's order.
         analysis = analyze(symbol, bars[:i], strategies, as_of_date=dates[i-1], horizon=horizon)
         signal = analysis['signal']
+        if i == first and horizon_mode:
+            distance=2*float(analysis.get('indicators',{}).get('atr14') or 0)
+            raw_fill=bars[i]['open']*(1+slip)
+            benchmark_allocation_pct=min(25., .01/(distance+2*raw_fill*(fee+slip))*raw_fill*(1+fee)*100) if 0<distance<raw_fill else 0.
         exit_reason = None
         if shares and horizon_mode:
             if bars[i-1]['close'] <= entry['stop']:
@@ -91,6 +97,7 @@ def simulate(symbol, bars, strategies, initial_cash=100000, fee_bps=10, slippage
         if i == last and shares:
             exit_position(b['close'], b['date'], 'End of test at final close')
         equity = cash + shares*b['close']
+        capital_exposure_sum += shares*b['close']/equity if equity>0 else 0
         peak = max(peak,equity)
         drawdown = min(drawdown,equity/peak-1)
         benchmark_value = benchmark_cash+benchmark_shares*b['close']*((1-slip)*(1-fee) if i == last else 1)
@@ -105,8 +112,9 @@ def simulate(symbol, bars, strategies, initial_cash=100000, fee_bps=10, slippage
             'fee_bps_per_side':fee_bps,'slippage_bps_per_side':slippage_bps,
             'cost_per_side_pct':(fee+slip)*100, 'approx_round_trip_cost_pct':2*(fee+slip)*100,
             'whole_shares':whole_shares, 'total_fees':round(total_fees,4), 'total_slippage':round(total_slippage,4), 'exposure_pct':round(exposure_sessions/len(curve)*100,2),
+            'benchmark_allocation_pct':round(benchmark_allocation_pct,8),'capital_exposure_pct':round(capital_exposure_sum/len(curve)*100,4),
             'holding_period':holding, 'position_size_note':'Maximum 25% of available cash per entry and 1% estimated 2 ATR entry risk including estimated costs. Gaps can exceed the risk budget. Buy-and-hold benchmark uses all initial cash, so exposures differ.' if horizon_mode else 'All available cash per entry.',
-            'sample_warning':'Fewer than 10 closed trades; insufficient evidence for a reliable performance conclusion.' if len(trades)<10 else 'Historical single-sample results; no out-of-sample validation or parameter tuning.',
+            'sample_warning':'Fewer than 10 closed trades; insufficient evidence for a reliable performance conclusion.' if len(trades)<10 else 'Historical results; inspect the separate chronological validation when available. No parameter tuning or independent prospective validation.',
             **metrics, 'trades':trades, 'trades_omitted':0, 'equity_curve':curve, 'note':horizon_note(horizon)}
 
 
@@ -136,17 +144,29 @@ def horizon_note(horizon):
         return NOTE
     return (NOTE.replace('all available simulation cash per entry', 'at most 25% of cash per entry and 1% estimated entry risk')
             .replace('HOLD retains a position, SELL exits.', f"SELL exits; HOLD retains only until the {profile(horizon)['sessions']}-session limit or prior-close 2 ATR invalidation.")
-            + ' ATR invalidation exits at next open, not at the reference price; gaps can cause larger losses. The 4 ATR screen target is an illustrative scenario and is not an exit order. Benchmark invests all initial cash; strategy and benchmark exposures differ.')
+            + ' ATR invalidation exits at next open, not at the reference price; gaps can cause larger losses. The 4 ATR screen target is an illustrative scenario and is not an exit order. Full-capital benchmark invests all initial cash; matched-allocation comparisons are reported separately. Holding times and later exposures can differ.')
 
 
 def collect_backtests(symbols, strategies, horizon='standard'):
+    from .benchmarks import BENCHMARKS
+    from .validation import enrich_backtest
+    snapshots={}
     result = []
     for symbol in list(dict.fromkeys(symbols))[:3]:
         try:
             data = history(symbol)
+            snapshots[symbol]=data
             result.append(simulate(symbol, data['bars'], strategies, horizon=horizon) | {'currency':data['currency'], 'fetched_at':data['fetched_at'], 'source':'Yahoo Finance / yfinance: adjusted completed daily OHLCV'})
         except Exception:
             result.append({'symbol':symbol,'status':'unavailable','message':'Historical simulation unavailable: insufficient or invalid prices, or provider failure. No performance was invented.'})
+    benchmark_data={}
+    for market in set('IN' if r['symbol'].endswith(('.NS','.BO')) else 'US' for r in result if r['status']=='completed'):
+        try:benchmark_data[market]=history(BENCHMARKS[market]['symbol'])
+        except Exception:benchmark_data[market]=None
+    for i,row in enumerate(result):
+        if row['status']=='completed':
+            market='IN' if row['symbol'].endswith(('.NS','.BO')) else 'US'
+            result[i]=enrich_backtest(row,snapshots[row['symbol']]['bars'],market,benchmark_data.get(market),strategies=strategies,horizon=horizon)
     return {'items':result,'omitted_symbols':list(symbols)[3:],'note':horizon_note(horizon), 'holding_period':profile(horizon)}
 
 
@@ -155,7 +175,7 @@ def compact_backtests(data):
 
 
 def backtest_markdown(data):
-    lines = ['\n\n**Historical backtest · computed, not predicted**', '| Stock / period | Rules after costs | Buy & hold | Largest fall | Trades |', '| --- | --- | --- | --- | --- |']
+    lines = ['\n\n**Historical backtest · computed, not predicted**', '| Stock / period | Rules after costs | Stock buy & hold (full capital) | Largest fall | Trades |', '| --- | --- | --- | --- | --- |']
     for r in data['items']:
         if r['status'] == 'completed':
             lines.append(f"| {r['symbol']} · {r['start_date']} to {r['end_date']} | {r['return_pct']:.2f}% | {r['buy_hold_return_pct']:.2f}% | {r['max_drawdown_pct']:.2f}% | {r['closed_trades']} |")
@@ -165,4 +185,12 @@ def backtest_markdown(data):
     for row in data['items']:
         if row.get('sample_warning'):
             lines.append(f"{row['symbol']}: {row['sample_warning']} {row.get('position_size_note', '')}")
+    for row in data['items']:
+        comp=row.get('comparisons')
+        if comp:
+            market=comp['market_matched']
+            lines.append(f"{row['symbol']} matched starting allocation ({comp['stock_matched']['initial_allocation_pct']:.2f}%): stock buy-and-hold {comp['stock_matched']['return_pct']:.2f}%; market ETF {market.get('symbol')} {str(market.get('return_pct'))+'%' if market['status']=='available' else 'unavailable'}. Holding time and later exposure still differ.")
+        validation=row.get('walk_forward')
+        if validation:
+            lines.append(f"Chronological fixed-rule validation: {validation['status']}; {validation['summary']['fold_count']} complete windows and {validation['summary']['closed_trades']} closed trades. No fitted model or parameter selection; not independent live validation.")
     return '\n'.join(lines)

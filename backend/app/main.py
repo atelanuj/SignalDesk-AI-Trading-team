@@ -15,6 +15,7 @@ from .company_data import collect_evidence
 from .backtest import collect_backtests
 from .journal import router as journal_router
 from .lab import router as lab_router
+from .forecast_tracking import router as forecast_router
 from .strategies import STRATEGIES
 from .horizons import PROFILES, profile
 from .kronos import collect_kronos
@@ -33,6 +34,7 @@ async def lifespan(app):
 app = FastAPI(title='Signal Desk API', version='1.0.0', lifespan=lifespan, docs_url='/api/docs', openapi_url='/api/openapi.json', redoc_url=None)
 app.include_router(journal_router)
 app.include_router(lab_router)
+app.include_router(forecast_router)
 
 
 def scan_dict(scan):

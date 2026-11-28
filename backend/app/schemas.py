@@ -126,6 +126,7 @@ class CompanyResearchRequest(BaseModel):
 
 
 class BacktestLabRequest(ScanRequest):
+    walk_forward: bool = True
     symbols: list[str] = Field(min_length=1, max_length=3)
     initial_cash: float = Field(default=100000, ge=100, le=100000000, allow_inf_nan=False)
     fee_bps: float = Field(default=10, ge=0, le=100, allow_inf_nan=False)

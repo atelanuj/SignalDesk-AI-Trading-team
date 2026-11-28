@@ -2,6 +2,7 @@
 import logging
 import os
 import time
+import threading
 from datetime import timedelta
 
 from sqlalchemy import select, update
@@ -9,6 +10,7 @@ from .config import DEFAULT_SYMBOLS
 from .db import Scan, Session, Setting, init_db, now
 from .market import screen
 from .schemas import ScanRequest
+from .forecast_tracking import refresh_due_forecasts
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -41,8 +43,15 @@ def main():
     init_db()
     interval = max(0, int(os.getenv('SCAN_INTERVAL_SECONDS', '0')))
     next_scan = time.monotonic() + interval
+    next_forecast_check = time.monotonic() + 30
+    def evaluate_forecasts():
+        try:refresh_due_forecasts()
+        except Exception:logger.warning('Forecast outcome refresh unavailable; the next hourly check will retry.')
     while True:
         try:
+            if time.monotonic() >= next_forecast_check:
+                threading.Thread(target=evaluate_forecasts, daemon=True).start()
+                next_forecast_check = time.monotonic() + 3600
             with Session.begin() as db:
                 db.execute(update(Scan).where(Scan.status.in_(['queued', 'running']), Scan.updated_at < now()-timedelta(minutes=15)).values(status='failed', error='Scan expired or worker interrupted. Please retry.', updated_at=now()))
                 if interval and time.monotonic() >= next_scan:

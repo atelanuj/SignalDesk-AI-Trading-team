@@ -8,10 +8,12 @@ from sqlalchemy import select
 from .db import BacktestRun, Session
 from .schemas import BacktestLabRequest
 from .market import history
+from .benchmarks import BENCHMARKS
+from .validation import enrich_backtest
 from .backtest import simulate, NOTE, compact_backtests, horizon_note
 
 router = APIRouter(prefix='/api/lab', tags=['Backtest Lab'])
-ENGINE_VERSION = 'signaldesk-lab-2-horizons'
+ENGINE_VERSION = 'signaldesk-lab-3-validation'
 
 
 def view(run, detail=False):
@@ -49,6 +51,15 @@ def create_run(request: BacktestLabRequest):
                 rows.append({'symbol':symbol,'status':'unavailable','message':message})
             except Exception:
                 rows.append({'symbol':symbol,'status':'unavailable','message':'Provider unavailable. No data or performance was substituted.'})
+        benchmark_key='__market_benchmark__'
+        benchmark_data=inputs.get(benchmark_key) if request.source_run_id else None
+        if not request.source_run_id and any(row['status']=='completed' for row in rows):
+            try:benchmark_data=history(BENCHMARKS[request.market]['symbol'],request.refresh)
+            except Exception:benchmark_data=None
+        if benchmark_data:snapshots[benchmark_key]=benchmark_data
+        for i,row in enumerate(rows):
+            if row['status']=='completed':
+                rows[i]=enrich_backtest(row,snapshots[row['symbol']]['bars'],request.market,benchmark_data,request.walk_forward,request.strategies,request.horizon,request.start_date,request.end_date)
         fingerprint = hashlib.sha256(json.dumps(snapshots,sort_keys=True,allow_nan=False).encode()).hexdigest()
         result = {'items':rows,'omitted_symbols':[],'note':horizon_note(request.horizon),'engine_version':ENGINE_VERSION,'snapshot_sha256':fingerprint,'source_run_id':str(request.source_run_id) if request.source_run_id else None}
         successes = sum(r['status']=='completed' for r in rows)
